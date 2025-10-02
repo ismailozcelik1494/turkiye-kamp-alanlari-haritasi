@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Türkiye Kamp Alanları</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🏕️ Türkiye Kamp Alanları Haritası</h1>
+            <p>CBS Yazılım - Kamp alanlarına tıklayarak detaylı bilgi alabilirsiniz</p>
+
+            <div class="filters">
+                <div class="filter-group">
+                    <label for="searchInput">🔍 Kamp Alanı Ara</label>
+                    <input type="text" id="searchInput" placeholder="Kamp alanı adı yazın...">
+                </div>
+                <div class="filter-group">
+                    <label for="cityFilter">📍 İl Seçin</label>
+                    <select id="cityFilter">
+                        <option value="">Tüm İller</option>
+                    </select>
+                </div>
+                <div class="filter-group">
+                    <label for="feeFilter">💰 Ücret Durumu</label>
+                    <select id="feeFilter">
+                        <option value="">Tümü</option>
+                        <option value="Ücretsiz">Ücretsiz</option>
+                        <option value="Ücretli">Ücretli</option>
+                    </select>
+                </div>
+                <div class="filter-group">
+                    <button class="btn-reset" onclick="resetFilters()">🔄 Filtreleri Temizle</button>
+                </div>
+            </div>
+        </div>
+        
+        <div class="map-container">
+            <div id="map"></div>
+            <div class="loading" id="loading">
+                <div class="spinner"></div>
+                <p>Kamp alanları yükleniyor...</p>
+            </div>
+            <div class="info-panel">
+                <h3>İstatistikler</h3>
+                <p>Toplam Kamp Alanı:</p>
+                <p class="count" id="campCount">0</p>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+    <script src="main.js"></script>
+</body>
+</html>
