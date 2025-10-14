@@ -1,329 +1,271 @@
-const loading = document.getElementById('loading');
-const campCount = document.getElementById('campCount');
-const searchInput = document.getElementById('searchInput');
+/* ---------- helper ---------- */
+function normalizeTr(s){
+  if(!s) return '';
+  return s.toString().trim().toLocaleLowerCase('tr-TR').normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+}
+
+/* ---------- map ---------- */
+const map = L.map('map').setView([39.0,35.0],6);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{ attribution:'© OpenStreetMap', maxZoom:18 }).addTo(map);
+
+/* ---------- state ---------- */
+let citiesGeojson = null;
+let turkeyBounds = null;
+let routeControl = null;
+const allCamps = [];
+const markers = [];
+
+const info = document.getElementById('info');
 const cityFilter = document.getElementById('cityFilter');
+const searchInput = document.getElementById('searchInput');
 const feeFilter = document.getElementById('feeFilter');
 
-const map = L.map('map').setView([39.0, 35.0], 8);
+/* ---------- yükle: şehir geojson ---------- */
+fetch('https://raw.githubusercontent.com/cihadturhan/tr-geojson/master/geo/tr-cities-utf8.json')
+  .then(r=>r.json())
+  .then(geojson=>{
+    citiesGeojson = geojson;
+    const turkeyLayer = L.geoJSON(geojson, { style:{ color:'#e74c3c', weight:1.2, fillOpacity:0 } }).addTo(map);
+    turkeyBounds = turkeyLayer.getBounds();
+    map.fitBounds(turkeyBounds);
+    info.textContent = 'Türkiye sınırları yüklendi';
 
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: '© OpenStreetMap contributors',
-    maxZoom: 19
-}).addTo(map);
-
-const campIcon = L.divIcon({
-    className: 'camp-marker',
-    html: '🏕️',
-    iconSize: [30, 30],
-    iconAnchor: [15, 15],
-    popupAnchor: [0, -15]
-});
-
-let campSites = [];
-let allMarkers = [];
-let turkeyGeoJSON = null;
-let turkeyLayer = null;
-
-const sampleCampSites = [
-    { lat: 36.8969, lon: 30.7133, name: "Olympos Kamp Alanı", address: "Olympos, Antalya", city: "Antalya", operator: "Olympos Turizm", fee: "Ücretli", capacity: "200", phone: "+90 242 892 1250" },
-    { lat: 40.5882, lon: 29.1175, name: "Ağva Kamp Alanı", address: "Ağva, İstanbul", city: "İstanbul", operator: "Ağva Camping", fee: "Ücretli", capacity: "100", phone: "+90 216 721 7050" },
-    { lat: 39.4920, lon: 26.3360, name: "Bozcaada Kamp Alanı", address: "Bozcaada, Çanakkale", city: "Çanakkale", operator: "Bozcaada Belediyesi", fee: "Ücretsiz", capacity: "50", phone: "+90 286 697 8024" },
-    { lat: 38.3824, lon: 26.7384, name: "Seferihisar Kamp Alanı", address: "Sığacık, İzmir", city: "İzmir", operator: "Seferihisar Belediyesi", fee: "Ücretsiz", capacity: "80", phone: "+90 232 745 5050" },
-    { lat: 36.4469, lon: 28.2242, name: "Ölüdeniz Kamp Alanı", address: "Ölüdeniz, Fethiye", city: "Muğla", operator: "Ölüdeniz Camping", fee: "Ücretli", capacity: "150", phone: "+90 252 617 0048" }
-];
-
-function pointInRing(lon, lat, ring) {
-    let inside = false;
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-        const xi = ring[i][0], yi = ring[i][1];
-        const xj = ring[j][0], yj = ring[j][1];
-
-        const intersect = ((yi > lat) !== (yj > lat)) &&
-                          (lon < (xj - xi) * (lat - yi) / (yj - yi) + xi);
-        if (intersect) inside = !inside;
-    }
-    return inside;
-}
-
-function isPointInGeoJSON(lat, lon, geojson) {
-    if (!geojson) return false;
-    let geom = null;
-
-    if (geojson.type === 'FeatureCollection') {
-        if (!geojson.features || geojson.features.length === 0) return false;
-        geom = geojson.features[0].geometry;
-    } else if (geojson.type === 'Feature') {
-        geom = geojson.geometry;
-    } else {
-        geom = geojson;
-    }
-
-    if (!geom) return false;
-
-    if (geom.type === 'Polygon') {
-        for (const ring of geom.coordinates) {
-            if (pointInRing(lon, lat, ring)) return true;
-        }
-        return false;
-    } else if (geom.type === 'MultiPolygon') {
-        for (const polygon of geom.coordinates) {
-            for (const ring of polygon) {
-                if (pointInRing(lon, lat, ring)) return true;
-            }
-        }
-        return false;
-    } else {
-        return false;
-    }
-}
-
-function isInTurkey(lat, lon) {
-    if (turkeyGeoJSON) {
-        return isPointInGeoJSON(lat, lon, turkeyGeoJSON);
-    }
-
-    const TURKEY_BOUNDS_FALLBACK = {
-        north: 42.5,
-        south: 35.0,
-        west: 25.0,
-        east: 45.0
-    };
-    return lat >= TURKEY_BOUNDS_FALLBACK.south &&
-           lat <= TURKEY_BOUNDS_FALLBACK.north &&
-           lon >= TURKEY_BOUNDS_FALLBACK.west &&
-           lon <= TURKEY_BOUNDS_FALLBACK.east;
-}
-
-const TURKEY_GEOJSON_URL = 'https://raw.githubusercontent.com/johan/world.geo.json/master/countries/TUR.geo.json';
-
-const TURKEY_CITIES = [
-    "Adana","Adıyaman","Afyonkarahisar","Ağrı","Amasya","Ankara","Antalya",
-    "Artvin","Aydın","Balıkesir","Bilecik","Bingöl","Bitlis","Bolu","Burdur",
-    "Bursa","Çanakkale","Çankırı","Çorum","Denizli","Diyarbakır","Edirne",
-    "Elazığ","Erzincan","Erzurum","Eskişehir","Gaziantep","Giresun","Gümüşhane",
-    "Hakkari","Hatay","Isparta","Mersin","İstanbul","İzmir","Kars","Kastamonu",
-    "Kayseri","Kırklareli","Kırşehir","Kocaeli","Konya","Kütahya","Malatya",
-    "Manisa","Kahramanmaraş","Mardin","Muğla","Muş","Nevşehir","Niğde","Ordu",
-    "Rize","Sakarya","Samsun","Siirt","Sinop","Sivas","Tekirdağ","Tokat","Trabzon",
-    "Tunceli","Şanlıurfa","Uşak","Van","Yozgat","Zonguldak","Aksaray","Bayburt",
-    "Karaman","Kırıkkale","Batman","Şırnak","Bartın","Ardahan","Iğdır","Yalova",
-    "Karabük","Kilis","Osmaniye","Düzce"
-];
-
-async function loadTurkeyGeoJSON() {
-    try {
-        const resp = await fetch(TURKEY_GEOJSON_URL);
-        if (!resp.ok) throw new Error('Turkey GeoJSON yüklenemedi: ' + resp.status);
-        turkeyGeoJSON = await resp.json();
-
-        if (turkeyLayer) {
-            map.removeLayer(turkeyLayer);
-            turkeyLayer = null;
-        }
-        turkeyLayer = L.geoJSON(turkeyGeoJSON, {
-            style: { color: "#764ba2", weight: 2, fillOpacity: 0.03 }
-        }).addTo(map);
-
-        const bounds = turkeyLayer.getBounds();
-        if (bounds.isValid()) {
-            map.fitBounds(bounds, { padding: [20, 20] });
-            map.setMaxBounds(bounds.pad(0.15));
-        }
-
-    } catch (err) {
-        console.error('Turkey GeoJSON yüklenirken hata:', err);
-    }
-}
-
-function clearAllMarkers() {
-    allMarkers.forEach(m => map.removeLayer(m));
-    allMarkers = [];
-    campSites = [];
-}
-
-function createMarker(campSite) {
-    const marker = L.marker([campSite.lat, campSite.lon], { icon: campIcon }).addTo(map);
-
-    let popupContent = `<div class="popup-header">${campSite.name}</div><div class="popup-body">`;
-
-    if (campSite.address && campSite.address !== 'Adres bilgisi yok') popupContent += `<p><strong>📍 Adres:</strong> ${campSite.address}</p>`;
-    if (campSite.city) popupContent += `<p><strong>🏙️ İl:</strong> ${campSite.city}</p>`;
-    if (campSite.operator && campSite.operator !== 'Bilgi yok') popupContent += `<p><strong>👤 İşletmeci:</strong> ${campSite.operator}</p>`;
-    popupContent += `<p><strong>💰 Ücret:</strong> ${campSite.fee}</p>`;
-    if (campSite.capacity && campSite.capacity !== 'Bilgi yok') popupContent += `<p><strong>👥 Kapasite:</strong> ${campSite.capacity}</p>`;
-    if (campSite.phone && campSite.phone !== 'Telefon bilgisi yok') popupContent += `<p><strong>📞 Telefon:</strong> ${campSite.phone}</p>`;
-    if (campSite.website) popupContent += `<p><strong>🌐 Website:</strong> <a href="${campSite.website}" target="_blank" rel="noopener">Ziyaret Et</a></p>`;
-    if (campSite.description) popupContent += `<p><strong>ℹ️ Açıklama:</strong> ${campSite.description}</p>`;
-
-    popupContent += `</div>`;
-
-    marker.bindPopup(popupContent, { maxWidth: 350, className: 'custom-popup' });
-
-    marker.on('click', () => {
-        map.setView([campSite.lat, campSite.lon], 14, { animate: true, duration: 0.5 });
+    // dropdown doldur
+    const names = geojson.features.map(f=>f.properties && f.properties.name ? f.properties.name : '')
+                    .filter(Boolean)
+                    .sort((a,b)=> a.localeCompare(b,'tr'));
+    names.forEach(n=>{
+      const opt = document.createElement('option');
+      opt.value = n; opt.textContent = n;
+      cityFilter.appendChild(opt);
     });
 
-    marker.campData = campSite;
-    allMarkers.push(marker);
-}
+    // şimdi kampları yükle
+    loadCamps();
+  })
+  .catch(err=>{
+    console.error('Şehir geojson yükleme hatası', err);
+    info.textContent = 'Şehir geojson yüklenemedi';
+  });
 
-function displayCampSites(sites) {
-    sites.forEach(campSite => {
-        if (!isInTurkey(campSite.lat, campSite.lon)) {
-            return;
-        }
-        campSites.push(campSite);
-        createMarker(campSite);
-    });
-
-    updateCityFilter();
-    campCount.textContent = campSites.length;
-    console.log(`Toplam ${campSites.length} kamp alanı gösteriliyor`);
-}
-
-function updateCityFilter() {
-    if (!cityFilter) return;
-    cityFilter.innerHTML = '<option value="">Tüm İller</option>';
-    TURKEY_CITIES.forEach(city => {
-        const option = document.createElement('option');
-        option.value = city;
-        option.textContent = city;
-        cityFilter.appendChild(option);
-    });
-}
-
-function applyFilters() {
-    const searchTerm = (searchInput && searchInput.value) ? searchInput.value.toLowerCase() : '';
-    const selectedCity = cityFilter ? cityFilter.value : '';
-    const selectedFee = feeFilter ? feeFilter.value : '';
-
-    let visibleCount = 0;
-    let bounds = L.latLngBounds();
-
-    allMarkers.forEach(marker => {
-        const data = marker.campData;
-        let show = true;
-
-        if (searchTerm && (!data.name || !data.name.toLowerCase().includes(searchTerm))) show = false;
-        if (selectedCity && data.city !== selectedCity) show = false;
-        if (selectedFee && data.fee !== selectedFee) show = false;
-
-        if (show) {
-            marker.addTo(map);
-            bounds.extend(marker.getLatLng());
-            visibleCount++;
-        } else {
-            map.removeLayer(marker);
-        }
-    });
-
-    campCount.textContent = visibleCount;
-
-    // Eğer bir il seçilmiş ve marker varsa zoom yap
-    if (selectedCity && bounds.isValid()) {
-        map.fitBounds(bounds.pad(0.2));
-    } else if (!selectedCity && turkeyLayer) {
-        // Filtre kaldırıldığında Türkiye sınırına dön
-        map.fitBounds(turkeyLayer.getBounds().pad(0.15));
+/* ---------- helper: nokta Türkiye içinde mi? (şehir poligonlarına bakarak) ---------- */
+function isPointInTurkey(lon, lat){
+  if(!citiesGeojson || !citiesGeojson.features) return false;
+  // Her feature için booleanPointInPolygon testi
+  for(const f of citiesGeojson.features){
+    try{
+      if(turf.booleanPointInPolygon(turf.point([lon, lat]), f)) return true;
+    }catch(e){
+      // hata olsa atla
     }
+  }
+  return false;
 }
 
-function resetFilters() {
-    if (searchInput) searchInput.value = '';
-    if (cityFilter) cityFilter.value = '';
-    if (feeFilter) feeFilter.value = '';
-    applyFilters();
+/* ---------- kampları yükle (Overpass) ---------- */
+function loadCamps(){
+  info.textContent = 'Kamp alanları yükleniyor... (Overpass)';
+  const query = `[out:json][timeout:90];
+  (
+    node["tourism"="camp_site"](35.5,25.5,42.5,45.0);
+    way["tourism"="camp_site"](35.5,25.5,42.5,45.0);
+    relation["tourism"="camp_site"](35.5,25.5,42.5,45.0);
+  );
+  out center;`;
+
+  fetch('https://overpass-api.de/api/interpreter', {
+    method:'POST',
+    headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:'data=' + encodeURIComponent(query)
+  })
+  .then(r=>r.json())
+  .then(data=>{
+    if(!data.elements) data.elements = [];
+    allCamps.length = 0;
+
+    data.elements.forEach(el=>{
+      const lat = el.lat || (el.center && el.center.lat);
+      const lon = el.lon || (el.center && el.center.lon);
+      if(!lat || !lon) return;
+
+      // artık poligon testi ile Türkiye içinde mi kontrol et
+      if(!isPointInTurkey(lon, lat)) return;
+
+      const tags = el.tags || {};
+      let rawProvince = tags['addr:province'] || tags['addr:city'] || tags['is_in:province'] || tags['is_in:city'] || tags['is_in'] || '';
+      if(rawProvince) rawProvince = rawProvince.split(',')[0].trim();
+
+      let fee = 'Bilinmiyor';
+      if(tags.fee){
+        const f = tags.fee.toString().toLowerCase();
+        if(['no','false','0'].includes(f)) fee = 'Ücretsiz';
+        else if(['yes','true','1'].includes(f)) fee = 'Ücretli';
+        else fee = tags.fee;
+      }
+
+      allCamps.push({
+        id: el.id,
+        name: tags.name || 'İsimsiz Kamp',
+        lat, lon,
+        province: rawProvince,
+        province_norm: normalizeTr(rawProvince),
+        fee
+      });
+    });
+
+    info.textContent = allCamps.length + ' kamp (Türkiye içinde) yüklendi';
+    showMarkers(allCamps);
+  })
+  .catch(err=>{
+    console.error('Overpass hata', err);
+    info.textContent = 'Kamp verisi yüklenemedi';
+  });
 }
 
-async function fetchCampSites() {
-    try {
-        clearAllMarkers();
-        displayCampSites(sampleCampSites);
+/* ---------- marker gösterimi ---------- */
+function clearMarkers(){
+  markers.forEach(m=>{ try{ map.removeLayer(m); }catch(e){} });
+  markers.length = 0;
+}
 
-        const overpassUrl = 'https://overpass.kumi.systems/api/interpreter';
-        const query = `
-            [out:json][timeout:60];
-            (
-                node["tourism"="camp_site"](35,25,43,45);
-                way["tourism"="camp_site"](35,25,43,45);
-                relation["tourism"="camp_site"](35,25,43,45);
-            );
-            out center;
-        `;
+function showMarkers(camps){
+  clearMarkers();
+  camps.forEach(c=>{
+    const marker = L.marker([c.lat, c.lon], { icon: L.divIcon({ html:'🏕️', className:'', iconSize:[24,24] }) }).addTo(map);
+    marker.bindPopup(`
+      <b>${camp.name}</b><br>${camp.province || 'İl Bilinmiyor'}<br>💰 ${camp.fee}<br>
+      <button onclick="getDirections(${camp.lat}, ${camp.lon})">📍 Yol Tarifi Al</button>
+    `);
+    marker.on('click', ()=>{
+      map.setView([c.lat, c.lon], 13);
+      marker.openPopup();
+    });
+    markers.push(marker);
+  });
+  info.textContent = camps.length + ' kamp gösteriliyor';
+}
 
-        console.log('Overpass sorgusu gönderiliyor...');
-        const response = await fetch(overpassUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: 'data=' + encodeURIComponent(query)
+/* ---------- filtreleme (şehir için poligon testi) ---------- */
+function applyFilters(){
+  let filtered = [...allCamps];
+  const search = searchInput.value.trim().toLowerCase();
+  const city = cityFilter.value.trim();
+  const fee = feeFilter.value;
+
+  if(search) filtered = filtered.filter(c => c.name && c.name.toLowerCase().includes(search));
+  if(fee) filtered = filtered.filter(c => c.fee === fee);
+
+  if(city){
+    // önce geojson'dan tam eşleşen feature'ı bul
+    const normCity = normalizeTr(city);
+    let cityFeature = null;
+    if(citiesGeojson && citiesGeojson.features){
+      cityFeature = citiesGeojson.features.find(f => normalizeTr(f.properties && f.properties.name) === normCity);
+      if(!cityFeature){
+        // gevşek eşleşme: contains / startsWith
+        cityFeature = citiesGeojson.features.find(f => {
+          const n = normalizeTr(f.properties && f.properties.name);
+          return n.includes(normCity) || normCity.includes(n);
         });
-
-        if (!response.ok) throw new Error('API isteği başarısız: ' + response.status);
-
-        const data = await response.json();
-        console.log('Overpass yanıtı geldi, eleman sayısı:', data.elements?.length || 0);
-
-        if (data.elements && data.elements.length > 0) {
-            const apiCampSites = [];
-
-            data.elements.forEach(element => {
-                let lat, lon;
-                if (element.type === 'node') {
-                    lat = element.lat;
-                    lon = element.lon;
-                } else if (element.center) {
-                    lat = element.center.lat;
-                    lon = element.center.lon;
-                } else {
-                    return;
-                }
-
-                if (!lat || !lon) return;
-
-                if (!isInTurkey(lat, lon)) return;
-
-                const tags = element.tags || {};
-                let city = tags['addr:city'] || tags['addr:province'] || tags['addr:state'] || tags['is_in:city'] || '';
-
-                apiCampSites.push({
-                    lat,
-                    lon,
-                    name: tags.name || 'İsimsiz Kamp Alanı',
-                    address: tags['addr:full'] || tags['addr:street'] || tags['addr:place'] || 'Adres bilgisi yok',
-                    city,
-                    operator: tags.operator || 'Bilgi yok',
-                    website: tags.website || tags['contact:website'] || '',
-                    phone: tags.phone || tags['contact:phone'] || 'Telefon bilgisi yok',
-                    capacity: tags.capacity || 'Bilgi yok',
-                    fee: (tags.fee === 'yes') ? 'Ücretli' : (tags.fee === 'no') ? 'Ücretsiz' : (tags.price || 'Bilgi yok'),
-                    description: tags.description || ''
-                });
-            });
-
-            if (apiCampSites.length > 0) {
-                clearAllMarkers();
-                displayCampSites(apiCampSites);
-            } else {
-                console.log('API üzerinde Türkiye içi kamp bulunamadı (veya filtrelendi).');
-            }
-        } else {
-            console.log('API\'den kamp verisi gelmedi, örnek veriler gösteriliyor.');
-        }
-    } catch (err) {
-        console.error('Kamp verisi yüklenirken hata:', err);
-    } finally {
-        if (loading) loading.classList.add('hidden');
+      }
     }
+
+    if(cityFeature){
+      // şehir poligonunun içinde olanları al
+      filtered = filtered.filter(c => {
+        try { return turf.booleanPointInPolygon(turf.point([c.lon, c.lat]), cityFeature); } 
+        catch(e) { return false; }
+      });
+
+      // zoom: kamplar varsa onlara, yoksa şehrin poligonuna
+      if(filtered.length > 1){
+        const bounds = L.latLngBounds(filtered.map(x => [x.lat, x.lon]));
+        map.fitBounds(bounds.pad(0.15));
+        showMarkers(filtered);
+        return;
+      } else if(filtered.length === 1){
+        showMarkers(filtered);
+        map.setView([filtered[0].lat, filtered[0].lon], 13);
+        return;
+      } else {
+        // o şehirde kamp yok: şehrin poligonuna zoom at
+        const layer = L.geoJSON(cityFeature);
+        map.fitBounds(layer.getBounds().pad(0.12));
+        showMarkers([]); // hiçbirini gösterme
+        info.textContent = `${city} için kamp bulunamadı.`;
+        return;
+      }
+    } else {
+      // feature bulunamadıysa (nadiren) province tag ile fallback
+      filtered = filtered.filter(c => {
+        const p = c.province_norm || '';
+        if(!p) return false;
+        return p === normCity || p.includes(normCity) || normCity.includes(p);
+      });
+
+      if(filtered.length === 1){
+        showMarkers(filtered);
+        map.setView([filtered[0].lat, filtered[0].lon], 13);
+        return;
+      } else if(filtered.length > 1){
+        const bounds = L.latLngBounds(filtered.map(x => [x.lat, x.lon]));
+        showMarkers(filtered);
+        map.fitBounds(bounds.pad(0.15));
+        return;
+      } else {
+        // fallback olarak Türkiye görünümüne dön
+        showMarkers([]);
+        if(turkeyBounds) map.fitBounds(turkeyBounds);
+        info.textContent = `${city} için kamp bulunamadı (etiket/fallback).`;
+        return;
+      }
+    }
+  }
+
+  // city yoksa normal davranış
+  showMarkers(filtered);
+  if(filtered.length > 1){
+    const bounds = L.latLngBounds(filtered.map(c => [c.lat, c.lon]));
+    map.fitBounds(bounds.pad(0.15));
+  } else if(filtered.length === 1){
+    map.setView([filtered[0].lat, filtered[0].lon], 13);
+  } else {
+    if(turkeyBounds) map.fitBounds(turkeyBounds);
+  }
 }
 
-if (searchInput) searchInput.addEventListener('input', applyFilters);
-if (cityFilter) cityFilter.addEventListener('change', applyFilters);
-if (feeFilter) feeFilter.addEventListener('change', applyFilters);
+/* ---------- haritada seçilen kamp ile konum arasında rota oluşturma ---------- */
+function getDirections(destLat, destLon) {
+  if (!navigator.geolocation) {
+    alert("Tarayıcınız konum özelliğini desteklemiyor.");
+    return;
+  }
 
-(async function init() {
-    if (loading) loading.classList.remove('hidden');
-    await loadTurkeyGeoJSON();
-    clearAllMarkers();
-    displayCampSites(sampleCampSites);
-    await fetchCampSites();
-})();
+  navigator.geolocation.getCurrentPosition(pos => {
+    const userLat = pos.coords.latitude;
+    const userLon = pos.coords.longitude;
+
+    // Mevcut rota varsa kaldır
+    if (routeControl) map.removeControl(routeControl);
+
+    // Rota çiz
+    routeControl = L.Routing.control({
+      waypoints: [
+        L.latLng(userLat, userLon),
+        L.latLng(destLat, destLon)
+      ],
+      routeWhileDragging: false,
+      show: false,
+      lineOptions: { addWaypoints: false, styles: [{color: '#1E90FF', weight: 4}] },
+      createMarker: () => null // ekstra marker gösterme
+    }).addTo(map);
+
+  }, err => {
+    alert("Konum alınamadı: " + err.message);
+  });
+}
+
+/* ---------- eventler ---------- */
+cityFilter.addEventListener('change', applyFilters);
+feeFilter.addEventListener('change', applyFilters);
+searchInput.addEventListener('input', applyFilters);
